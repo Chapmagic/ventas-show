@@ -149,12 +149,19 @@ def leer_pedidos(usuario, contrasena):
             clave_campo.wait_for(timeout=30000)
         except PWTimeout:
             fallar("No encontré el formulario de login.")
-        page.locator(
-            'input:not([type="password"]):not([type="hidden"])'
-            ':not([type="checkbox"]):not([type="submit"])'
-        ).first.fill(usuario)
+        # Campo de usuario: primero por su etiqueta, si no el campo de texto visible anterior a la contraseña
+        campo_usuario = page.get_by_label(re.compile("usuario|email|correo", re.I))
+        if not campo_usuario.count():
+            campo_usuario = page.locator(
+                'input:visible:not([type="password"]):not([type="hidden"])'
+                ':not([type="checkbox"]):not([type="submit"]):not([type="search"])'
+            )
+        campos_visibles = page.locator('input:visible').count()
+        campo_usuario.first.fill(usuario)
         clave_campo.fill(contrasena)
-        boton = page.get_by_role("button", name=re.compile("entrar", re.I))
+        boton = page.get_by_role("button", name=re.compile("entrar|acceder|iniciar", re.I))
+        if not boton.count():
+            boton = page.locator('input[type="submit"], button[type="submit"]')
         if boton.count():
             boton.first.click()
         else:
@@ -162,6 +169,20 @@ def leer_pedidos(usuario, contrasena):
         try:
             page.wait_for_url(lambda u: "/login" not in u, timeout=30000)
         except PWTimeout:
+            # Diagnóstico sin datos privados: dónde quedó y qué mensaje muestra la página
+            # La captura se publica en GitHub: antes se borran los campos para que no se vea el usuario.
+            page.evaluate("() => document.querySelectorAll('input').forEach(i => { i.value = ''; })")
+            page.screenshot(path=str(RAIZ / "login-fallido.png"), full_page=True)
+            avisos = page.evaluate(r"""() => [...document.querySelectorAll('body *')]
+                .filter(e => e.children.length === 0 && e.offsetParent !== null)
+                .map(e => e.innerText.trim())
+                .filter(t => t && t.length < 200 && /incorrect|inv[aá]lid|error|no existe|bloque|intent/i.test(t))
+                .slice(0, 5)""")
+            print("Diagnóstico login:")
+            print("  página:", urlparse(page.url).path, "| título:", page.title())
+            print("  campos visibles:", campos_visibles, "| etiqueta usuario encontrada:",
+                  bool(page.get_by_label(re.compile("usuario|email|correo", re.I)).count()))
+            print("  mensajes:", avisos or "ninguno")
             fallar("No pude iniciar sesión. Revisá los secretos ATRAPALO_USUARIO y ATRAPALO_CONTRASENA.")
         print("Login: OK")
 
