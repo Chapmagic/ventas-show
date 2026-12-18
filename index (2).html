@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Ventas de entradas</title>
+<style>
+  :root { --tinta:#1d1b22; --suave:#6b6775; --linea:#e7e3ec; --fondo:#f6f4f8; --acento:#c8102e; --ok:#1f8a5b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--tinta); background:var(--fondo); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .act { color:var(--suave); font-size:14px; margin-bottom:20px; }
+  .card { background:#fff; border:1px solid var(--linea); border-radius:14px; padding:18px; margin-bottom:18px; }
+  .card h2 { font-size:18px; margin:0 0 12px; }
+  .cifras { display:flex; gap:12px; margin-bottom:16px; }
+  .cifra { flex:1; background:var(--fondo); border-radius:10px; padding:12px; }
+  .cifra b { display:block; font-size:28px; }
+  .cifra span { color:var(--suave); font-size:13px; }
+  .cifra.hoy b { color:var(--ok); }
+  h3 { font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--suave); margin:16px 0 6px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td, th { padding:8px 4px; border-bottom:1px solid var(--linea); text-align:left; }
+  th { font-size:13px; color:var(--suave); font-weight:600; }
+  td.n, th.n { text-align:right; }
+  tr.pasada td { color:#aaa; }
+  form { display:flex; gap:8px; margin-top:12px; }
+  input { flex:1; padding:12px; font-size:16px; border:1px solid var(--linea); border-radius:10px; }
+  button { padding:12px 18px; font-size:16px; border:0; border-radius:10px; background:var(--acento); color:#fff; cursor:pointer; }
+  .error { color:var(--acento); }
+  .vacio { color:var(--suave); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ventas de entradas</h1>
+  <div class="act" id="estado">Cargando…</div>
+  <div id="contenido"></div>
+</main>
+<script>
+const DIAS = ['dom','lun','mar','mié','jue','vie','sáb'];
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function sha256hex(t) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function cargar(clave) {
+  const archivo = (await sha256hex('ventas-shows:' + clave)).slice(0, 40);
+  const r = await fetch('datos/' + archivo + '.json', {cache: 'no-store'});
+  if (!r.ok) throw new Error('clave');
+  const p = await r.json();
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(clave), 'PBKDF2', false, ['deriveKey']);
+  const k = await crypto.subtle.deriveKey(
+    {name: 'PBKDF2', salt: b64(p.sal), iterations: p.iter, hash: 'SHA-256'},
+    base, {name: 'AES-GCM', length: 256}, false, ['decrypt']);
+  const plano = await crypto.subtle.decrypt({name: 'AES-GCM', iv: b64(p.iv)}, k, b64(p.datos));
+  return JSON.parse(new TextDecoder().decode(plano));
+}
+
+function aFecha(t) {
+  const m = /(\d\d)-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(t || '');
+  return m ? new Date(2000 + +m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null;
+}
+function lindo(t) {
+  const d = aFecha(t);
+  if (!d) return t;
+  const dd = String(d.getDate()).padStart(2, '0'), mm = String(d.getMonth() + 1).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0'), mi = String(d.getMinutes()).padStart(2, '0');
+  return `${DIAS[d.getDay()]} ${dd}/${mm} · ${hh}:${mi}`;
+}
+
+function el(tag, attrs = {}, ...hijos) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  for (const h of hijos) e.append(h);
+  return e;
+}
+
+function tabla(cabeceras, filas) {
+  const t = el('table');
+  t.append(el('tr', {}, ...cabeceras.map(([txt, cls]) => el('th', cls ? {class: cls} : {}, txt))));
+  for (const f of filas) t.append(f);
+  return t;
+}
+
+function pintar(datos) {
+  document.getElementById('estado').textContent = 'Actualizado: ' + datos.actualizado + ' · se actualiza solo cada 30 min';
+  const c = document.getElementById('contenido');
+  c.replaceChildren();
+  if (!datos.shows.length) { c.append(el('p', {class: 'vacio'}, 'Todavía no hay ventas.')); return; }
+  const ahora = new Date();
+  for (const s of datos.shows) {
+    const card = el('section', {class: 'card'});
+    card.append(el('h2', {}, s.nombre));
+    card.append(el('div', {class: 'cifras'},
+      el('div', {class: 'cifra'}, el('b', {}, String(s.entradas)), el('span', {}, 'entradas vendidas')),
+      el('div', {class: 'cifra hoy'}, el('b', {}, String(s.hoy)), el('span', {}, 'vendidas hoy'))));
+
+    card.append(el('h3', {}, 'Por función'));
+    card.append(tabla([['Función'], ['Entradas', 'n'], ['Pedidos', 'n']],
+      s.funciones.map(f => {
+        const d = aFecha(f.funcion);
+        return el('tr', d && d < ahora ? {class: 'pasada'} : {},
+          el('td', {}, lindo(f.funcion)), el('td', {class: 'n'}, String(f.entradas)), el('td', {class: 'n'}, String(f.pedidos)));
+      })));
+
+    card.append(el('h3', {}, 'Últimas ventas'));
+    card.append(tabla([['Comprado'], ['Para la función'], ['Entradas', 'n']],
+      s.ultimas_ventas.map(v => el('tr', {},
+        el('td', {}, lindo(v.fecha_pedido)), el('td', {}, lindo(v.funcion)), el('td', {class: 'n'}, String(v.entradas))))));
+    c.append(card);
+  }
+}
+
+function pedirClave(error) {
+  const estado = document.getElementById('estado');
+  estado.textContent = error ? 'Esa clave no es correcta.' : 'Ingresá tu clave para ver tus ventas.';
+  estado.className = 'act' + (error ? ' error' : '');
+  const input = el('input', {type: 'password', placeholder: 'Clave', autocomplete: 'off'});
+  const form = el('form', {}, input, el('button', {type: 'submit'}, 'Ver'));
+  form.onsubmit = e => { e.preventDefault(); location.hash = encodeURIComponent(input.value.trim()); };
+  document.getElementById('contenido').replaceChildren(form);
+}
+
+async function iniciar() {
+  const clave = decodeURIComponent(location.hash.slice(1)).trim();
+  if (!clave) return pedirClave(false);
+  try {
+    pintar(await cargar(clave));
+    document.getElementById('estado').className = 'act';
+  } catch (e) {
+    pedirClave(true);
+  }
+}
+
+window.addEventListener('hashchange', iniciar);
+setInterval(() => { if (location.hash.length > 1) iniciar(); }, 5 * 60 * 1000);
+iniciar();
+</script>
+</body>
+</html>
